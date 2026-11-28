@@ -124,6 +124,8 @@ static const SettingInfo info[SET_COUNT] = {
     [SET_MENU_SCALE] = {"menu_scale", NULL, "MEMORIES_MENU_SCALE", NULL, 0, 0, 4},
     [SET_WINDOW_X] = {"window_x", NULL, "MEMORIES_WINDOW_X", NULL, -1, -16384, 16384},
     [SET_WINDOW_Y] = {"window_y", NULL, "MEMORIES_WINDOW_Y", NULL, -1, -16384, 16384},
+    [SET_WINDOW_WIDTH] = {"window_width", NULL, NULL, NULL, 0, 0, 16384},
+    [SET_WINDOW_HEIGHT] = {"window_height", NULL, NULL, NULL, 0, 0, 16384},
     /* 0 the console's Gaussian filter, 1 a sharper cubic (SpuInterpolation). */
     [SET_AUDIO_INTERPOLATION] = {"audio_interpolation", NULL, "MEMORIES_AUDIO_INTERPOLATION", NULL, 0, 0, 1},
     /* Pixels drawn per VRAM word each way (soft_gpu.h, SoftGpu_SetScale): 1 is the console's. */

@@ -66,7 +66,7 @@ static volatile int watchdog_reported;
  * that only reads the count steps it too (Platform_PollTime). In a window
  * the frames are then shown at the game speed (pace(), which only sleeps),
  * and pause and frame step work; headless runs flat out. */
-static int deterministic_dump, deterministic_asked, deterministic_paced;
+static int deterministic_dump, deterministic_asked, deterministic_paced, control_paced;
 /* Asked for at run time (Platform_SetVirtualClock): a replay records or plays. */
 static int clock_requested;
 static int headless_run;
@@ -476,6 +476,8 @@ void Platform_ControlAttach(int attached)
     if (!attached == !controlled) return;
     controlled = attached;
     if (attached) {
+        const char *pace_setting = getenv("MEMORIES_CONTROL_PACE");
+        control_paced = pace_setting && !strcmp(pace_setting, "1");
         watchdog_before = watchdog_seconds;
         watchdog_seconds = 0;
         if (!cooperative) {
@@ -571,7 +573,7 @@ void Platform_ControlHold(int held)
     real_prev = now;                /* the real-time clock does not catch up the wait */
     last_vsync_real = now;
     if (deterministic_last_wait) deterministic_last_wait = now; /* nor does the virtual one take it for a spin */
-    pace_next = 0;
+    if (!controlled || !control_paced) pace_next = 0;
     sigprocmask(SIG_SETMASK, &previous, NULL);
 }
 
@@ -808,7 +810,7 @@ static void pace(void)
     struct timespec nap = {0, 500000};
 #endif
     uint64_t now, period, wake;
-    if (!deterministic_paced || controlled) return;
+    if (!deterministic_paced || (controlled && !control_paced)) return;
     while (rate == 0 && !step_pending && !Platform_ShouldQuit()) {
         deterministic_last_wait = now_us(); /* waiting, not spinning (advance) */
         Platform_PumpEvents();

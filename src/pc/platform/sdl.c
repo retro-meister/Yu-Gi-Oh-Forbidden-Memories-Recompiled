@@ -2529,7 +2529,18 @@ static void pump(void)
         case SDL_EVENT_RENDER_DEVICE_RESET:
             if (renderer && !strcmp(SDL_GetRendererName(renderer), "opengles2")) reset_renderer();
             break;
-        case SDL_EVENT_WINDOW_RESIZED: case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
+        case SDL_EVENT_WINDOW_RESIZED:
+            if (!covers_screen() && event.window.data1 > 0 && event.window.data2 > 0 &&
+                (Settings_Get(SET_WINDOW_WIDTH) != event.window.data1 ||
+                 Settings_Get(SET_WINDOW_HEIGHT) != event.window.data2)) {
+                Settings_Set(SET_WINDOW_WIDTH, event.window.data1);
+                Settings_Set(SET_WINDOW_HEIGHT, event.window.data2);
+                Settings_Save();
+            }
+            relayout();
+            menu_dirty = 1;
+            break;
+        case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
             relayout();
             menu_dirty = 1;
             break;
@@ -2755,7 +2766,10 @@ static void place_window(void)
 {
     SDL_Rect usable;
     int x = Settings_Get(SET_WINDOW_X), y = Settings_Get(SET_WINDOW_Y), w = 0, h = 0;
-    if (x != -1 && y != -1 && SDL_GetDisplayUsableBounds(SDL_GetDisplayForWindow(window), &usable)) {
+    SDL_Point point = {x, y};
+    SDL_DisplayID display = x == -1 || y == -1 ? 0 : SDL_GetDisplayForPoint(&point);
+    if (!display) display = SDL_GetDisplayForWindow(window);
+    if (x != -1 && y != -1 && SDL_GetDisplayUsableBounds(display, &usable)) {
         SDL_GetWindowSize(window, &w, &h);
         if (x + w > usable.x + usable.w) x = usable.x + usable.w - w;
         if (y + h > usable.y + usable.h) y = usable.y + usable.h - h;
@@ -3514,6 +3528,15 @@ int Platform_Open(const char *title)
     Menu_SetPlatformItems(1, 0, 0);
 #endif
     apply_display_settings();
+#ifndef SDL_PLATFORM_ANDROID
+    if (!covers_screen()) {
+        int width = Settings_Get(SET_WINDOW_WIDTH), height = Settings_Get(SET_WINDOW_HEIGHT);
+        if (width > 0 && height > 0) {
+            SDL_SetWindowSize(window, width, height);
+            place_window();
+        }
+    }
+#endif
     menu_visible = !covers_screen() || Settings_Get(SET_SHOW_MENU_FULLSCREEN);
     Menu_SetVisible(menu_visible);
 #ifdef SDL_PLATFORM_ANDROID
