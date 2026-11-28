@@ -326,6 +326,7 @@ def prepare_guest_units(jobs, groups, natives, ordinary, path_for, address_table
     )
     pin_maps = exclude_defined_storage(pin_maps, pc_storage_ir)
     rows = list(csv.DictReader((ROOT / "config/slus_01411/functions.csv").open()))
+    retail_functions = {row["name"] for row in rows}
     for row in rows:
         row["name"] = host_renames.get(row["name"], row["name"])
     for name, _, identifier, bank in MODULES:
@@ -337,6 +338,7 @@ def prepare_guest_units(jobs, groups, natives, ordinary, path_for, address_table
                 / f"config/slus_01411/overlays/{MODULE_CONFIG.get(name, name)}_functions.csv"
             ).open()
         ):
+            retail_functions.add(row["name"])
             row["name"] = host_renames.get(row["name"], row["name"])
             row["name"] = renames.get(name, {}).get(row["name"], row["name"])
             row["bank"] = bank
@@ -394,6 +396,7 @@ def prepare_guest_units(jobs, groups, natives, ordinary, path_for, address_table
         aliases,
         renames,
         rows,
+        retail_functions,
         linked_defs,
         host_renames,
         native_defs,
@@ -577,7 +580,7 @@ def generate_function_tables(
 
 
 def generate_mod_exports(
-    build, jobs, path_for, raw_text, aliases, linked_defs, pin_maps, cc, flags
+    build, jobs, path_for, raw_text, aliases, linked_defs, pin_maps, retail_functions, cc, flags
 ):
     """Publish symbols and LLVM signatures for the separate mod build."""
     defined_symbols = subprocess.check_output(
@@ -616,6 +619,25 @@ def generate_mod_exports(
         + "};\n"
     )
     export_table += f"const unsigned Memories_ModExportCount = {len(entries)};\n"
+    if not ANDROID_BIN:
+        text_range = next(
+            line.split()[1:]
+            for line in (ROOT / "config/pc/guest_addresses.txt").read_text().splitlines()
+            if line.startswith("text ")
+        )
+        text_start, text_end = (int(bound, 16) for bound in text_range)
+        function_pins = sorted(
+            name
+            for name, address in pin_maps["native"].items()
+            if name not in exports
+            and (name in retail_functions or text_start <= address < text_end)
+        )
+        export_table += (
+            "const char *const Memories_ControlFunctionPins[] = {\n"
+            + "".join(f"    {json.dumps(name)},\n" for name in function_pins)
+            + "};\n"
+            + f"const unsigned Memories_ControlFunctionPinCount = {len(function_pins)};\n"
+        )
     export_source = build / "mod_exports.c"
     export_source.write_text(export_table)
     export_object = build / "mod_exports.o"
@@ -950,6 +972,7 @@ def main():
         aliases,
         renames,
         rows,
+        retail_functions,
         linked_defs,
         host_renames,
         native_defs,
@@ -983,7 +1006,7 @@ def main():
         raw_text, linked_defs, host_renames, rows, pin_maps, registrations, revision
     )
     export_object = generate_mod_exports(
-        build, jobs, path_for, raw_text, aliases, linked_defs, pin_maps, cc, flags
+        build, jobs, path_for, raw_text, aliases, linked_defs, pin_maps, retail_functions, cc, flags
     )
     if ANDROID_BIN:
         write_mod_translation(build, address_tables)

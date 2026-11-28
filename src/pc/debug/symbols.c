@@ -105,9 +105,17 @@ static void load_variables(const char *table)
 }
 
 #if defined(__APPLE__) && defined(MEMORIES_TRANSLATED)
+extern const char *const Memories_ControlFunctionPins[];
+extern const unsigned Memories_ControlFunctionPinCount;
+
 static int compare_export_name(const void *key, const void *entry)
 {
     return strcmp(key, ((const MemoriesModExport *)entry)->name);
+}
+
+static int compare_function_pin_name(const void *key, const void *entry)
+{
+    return strcmp(key, *(const char *const *)entry);
 }
 
 static int find_arm64_variable(const char *name, uintptr_t *address,
@@ -125,6 +133,8 @@ static int find_arm64_variable(const char *name, uintptr_t *address,
     value = (uintptr_t)entry->address;
     if (value && value <= UINT32_MAX &&
         !ControlProtocol_GuestRange((uint32_t)value, 1, &scratchpad, &offset)) {
+        if (bsearch(name, Memories_ControlFunctionPins, Memories_ControlFunctionPinCount,
+                    sizeof(*Memories_ControlFunctionPins), compare_function_pin_name)) return -1;
         *address = value;
         *size = 0;
         if (read_only) *read_only = 0;

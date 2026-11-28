@@ -41,6 +41,7 @@ def main():
             assert game.u8(native, offset=1) == 0
             reject(game, f"peek @{native}+2 1", "past its end")
             reject(game, "peek @ControlProtocol_GuestRange 1", "no variable")
+            reject(game, "peek @AddPrim 1", "no variable")
 
             assert game.u16("Controls_Actions") == 1  # the Select action mask
             reject(game, "poke @Controls_Actions 00", "read-only")
