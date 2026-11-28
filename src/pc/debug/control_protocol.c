@@ -170,6 +170,9 @@ int ControlProtocol_Parse(char *line, ControlCommand *command, uint8_t *data, ch
         command->kind = CONTROL_RECORD_BOOT;
         command->path = rest(&cursor);
         if (!*command->path) return fail(error, error_size, "usage: record_boot PATH");
+    } else if (!strcmp(name, "pause")) {
+        command->kind = CONTROL_PAUSE;
+        if (!at_end(&cursor)) return fail(error, error_size, "usage: pause");
     } else if (!strcmp(name, "hash") || !strcmp(name, "info") || !strcmp(name, "quit")) {
         command->kind = name[0] == 'h' ? CONTROL_HASH : name[0] == 'i' ? CONTROL_INFO : CONTROL_QUIT;
         if (!at_end(&cursor)) {

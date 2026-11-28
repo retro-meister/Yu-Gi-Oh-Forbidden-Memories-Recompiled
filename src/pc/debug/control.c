@@ -436,10 +436,15 @@ static int handle(char *text)
         send_error(error);
         return 0;
     case CONTROL_INFO:
-        snprintf(reply, sizeof(reply), "ok frame %u vblank %u mode %u build %08x jumps %u clock %s",
+        snprintf(reply, sizeof(reply), "ok frame %u vblank %u mode %u build %08x jumps %u clock %s rate %d",
                  Memories_PresentedFrames(), Platform_VBlankCount(), (unsigned)*guest(MODE_BYTE, 1, &ram),
-                 (unsigned)Memories_StateBuildId(), TitleJump_Count(), Platform_VirtualClock() ? "virtual" : "real");
+                 (unsigned)Memories_StateBuildId(), TitleJump_Count(), Platform_VirtualClock() ? "virtual" : "real",
+                 Platform_ClockRate());
         send_line(reply);
+        return 0;
+    case CONTROL_PAUSE:
+        Platform_SetClockRate(0);
+        send_line("ok");
         return 0;
     case CONTROL_JUMP:
         /* Taken now, done by the game at its next point between two

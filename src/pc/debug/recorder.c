@@ -139,8 +139,11 @@ static void read_script(const char *path)
     }
     while (fgets(line, sizeof(line), file)) {
         unsigned index, b1, f1, b2, f2, c2, frame;
+        char seed[9];
         int at = 0;
-        if (sscanf(line, "C %u %u %n", &index, &frame, &at) == 2 && at) {
+        if (sscanf(line, "seed %8[0-9a-fA-F]", seed) == 1) {
+            setenv("MEMORIES_BOOT_SEED", seed, 1);
+        } else if (sscanf(line, "C %u %u %n", &index, &frame, &at) == 2 && at) {
             add_command(index, frame, line + at);
         } else if (sscanf(line, "I %u %x %x %x %x %u", &index, &b1, &f1, &b2, &f2, &c2) == 6) {
             if (script_count == room) {
@@ -370,7 +373,11 @@ static void write_header(const char *state)
 {
     fprintf(out, "yfm-recording 1\nbuild %08x\n", (unsigned)Memories_StateBuildId());
     if (state && *state) fprintf(out, "start state %s\n", state);
-    else fprintf(out, "start boot\n");
+    else {
+        const char *seed = getenv("MEMORIES_BOOT_SEED");
+        fprintf(out, "start boot\n");
+        if (seed && *seed) fprintf(out, "seed %s\n", seed);
+    }
     write_facts();
     fflush(out);
     if (!at_exit) {

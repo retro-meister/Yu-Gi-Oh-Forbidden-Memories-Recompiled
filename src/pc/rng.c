@@ -1,5 +1,7 @@
 #include "rng.h"
+#include "../game/rand_constants.h"
 #include <limits.h>
+#include <stdlib.h>
 
 _Static_assert(UINT_MAX == UINT32_MAX, "Game ABI requires 32-bit unsigned int");
 uint32_t gRand_dwSeed;
@@ -14,5 +16,13 @@ int Memories_Rand(void)
 
 void Memories_Srand(unsigned int seed)
 {
+    if (seed == RAND_BOOT_SEED) {
+        const char *value = getenv("MEMORIES_BOOT_SEED");
+        if (value && *value) {
+            char *end;
+            unsigned long requested = strtoul(value, &end, 16);
+            if (*end == '\0' && requested <= INT32_MAX) seed = (uint32_t)requested;
+        }
+    }
     gRand_dwSeed = seed;
 }

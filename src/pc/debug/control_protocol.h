@@ -70,7 +70,8 @@ typedef enum {
     CONTROL_WHEEL,
     CONTROL_KEY,
     CONTROL_RECORD,
-    CONTROL_RECORD_BOOT
+    CONTROL_RECORD_BOOT,
+    CONTROL_PAUSE
 } ControlKind;
 
 typedef struct {

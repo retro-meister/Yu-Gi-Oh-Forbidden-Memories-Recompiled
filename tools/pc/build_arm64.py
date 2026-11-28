@@ -164,14 +164,31 @@ def unit_path(build, kind, source, suffix):
     return build / kind / (source.replace("/", "_") + suffix)
 
 
+def dependencies_are_current(depfile, target):
+    try:
+        rule = depfile.read_text().replace("\\\n", " ")
+        if not rule.startswith("dependencies:"):
+            return False
+        paths = re.findall(r"(?:\\[ \t#:\\]|[^\s])+", rule[len("dependencies:"):])
+        if not paths:
+            return False
+        target_time = target.stat().st_mtime_ns
+        for path in paths:
+            path = re.sub(r"\\([ \t#:\\])", r"\1", path).replace("$$", "$")
+            if (ROOT / path).stat().st_mtime_ns > target_time:
+                return False
+    except OSError:
+        return False
+    return True
+
+
 def compile_sources(jobs, ordinary, path_for, cc, flags, game_extra, args):
     """Emit unoptimized guest IR and compile ordinary host units directly."""
-    newest = max(p.stat().st_mtime for p in (ROOT / "src").rglob("*.h"))
-
     def emit(job):
         source, group = job
         raw = path_for("raw", source, ".ll")
         obj = path_for("obj", source, ".o")
+        depfile = path_for("raw", source, ".d")
         extra = game_extra if group != "native" else []
         if source == "src/pc/compat/gte.c" and source in ordinary:
             extra = [*extra, "-DMEMORIES_NATIVE_GTE"]
@@ -183,6 +200,11 @@ def compile_sources(jobs, ordinary, path_for, cc, flags, game_extra, args):
             cc,
             *emit_flags,
             *extra,
+            "-MD",
+            "-MF",
+            str(depfile),
+            "-MT",
+            "dependencies",
             "-c" if source in ordinary else "-S",
             *([] if source in ordinary else ["-emit-llvm"]),
             source,
@@ -193,12 +215,12 @@ def compile_sources(jobs, ordinary, path_for, cc, flags, game_extra, args):
         fingerprint = json.dumps(command)
         target = obj if source in ordinary else raw
         if (
-            target.exists()
-            and stamp.exists()
+            stamp.exists()
             and stamp.read_text() == fingerprint
-            and target.stat().st_mtime >= max(newest, (ROOT / source).stat().st_mtime)
+            and dependencies_are_current(depfile, target)
         ):
             return source, group, 0
+        stamp.unlink(missing_ok=True)
         status = run_logged(command, path_for("logs", source, ".emit.log"))
         if not status:
             stamp.write_text(fingerprint)
@@ -434,10 +456,9 @@ def compile_guest_units(jobs, ordinary, raw_text, pin_maps, path_for, cc, sdk, a
             return source, 1
         if not ir.exists() or ir.read_text() != text:
             ir.write_text(text)
-        if obj.exists() and obj.stat().st_mtime >= max(
-            ir.stat().st_mtime, Path(__file__).stat().st_mtime
-        ):
+        if obj.exists() and obj.stat().st_mtime_ns >= ir.stat().st_mtime_ns:
             return source, 0
+        obj.unlink(missing_ok=True)
         return source, run_logged(
             [
                 cc,
@@ -891,45 +912,38 @@ def main():
         # notes/pc-build.md lists), as in build_game32.py's builds that are
         # not releases. macOS builds keep none.
         flags.append("-DMEMORIES_TEST_HOOKS")
-    # Keep compiler outputs tied to the complete toolchain and source state.
-    # A reused tmp/pc/macos directory must never hide a translator, option,
-    # compiler, or revision change behind timestamps alone.
-    fingerprint_inputs = []
-    fingerprint_inputs.extend(
+    source_paths = [
         path
         for path in (ROOT / "src").rglob("*")
         if path.is_file() and path.suffix in {".c", ".h", ".inc", ".S"}
-    )
-    fingerprint_inputs.extend(
+    ]
+    cache_inputs = [
         path
         for path in (ROOT / "tools/pc").glob("*")
         if path.is_file()
         and path.suffix in {".py", ".cpp", ".json"}
         and not path.name.startswith("test_")
         and path.name != "guest_test_compile.py"
-    )
-    fingerprint_inputs.extend(
+    ]
+    cache_inputs.extend(
         path
         for path in (ROOT / "config/pc").glob("*")
         if path.is_file() and path.suffix in {".txt", ".json"}
     )
-    source_state = []
-    for path in sorted(fingerprint_inputs):
-        source_state.append(
-            (
-                path.relative_to(ROOT).as_posix(),
-                hashlib.sha256(path.read_bytes()).hexdigest(),
-            )
-        )
     revision = subprocess.check_output(
         ["git", "rev-parse", "HEAD"], cwd=ROOT, text=True
     ).strip()
     compiler_version = subprocess.check_output(
         [cc, "--version"], text=True
     ).splitlines()[0]
-    fingerprint_data = {
-        "revision": revision,
-        "sources": source_state,
+    cache_data = {
+        "tools": {
+            path.relative_to(ROOT).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
+            for path in cache_inputs
+        },
+        "header_paths": sorted(
+            path.relative_to(ROOT).as_posix() for path in source_paths if path.suffix in {".h", ".inc"}
+        ),
         "compiler": cc,
         "compiler_version": compiler_version,
         "llvm": str(llvm),
@@ -941,17 +955,27 @@ def main():
         "instrument_softgpu": args.instrument_softgpu,
         "target": target,
     }
+    cache_fingerprint = hashlib.sha256(
+        json.dumps(cache_data, sort_keys=True).encode()
+    ).hexdigest()
+    fingerprint_data = {
+        "cache": cache_fingerprint,
+        "revision": revision,
+        "sources": {
+            path.relative_to(ROOT).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
+            for path in source_paths
+        },
+    }
     fingerprint = hashlib.sha256(
         json.dumps(fingerprint_data, sort_keys=True).encode()
     ).hexdigest()
     fingerprint_file = build / "build-fingerprint.txt"
-    if (
-        not fingerprint_file.exists()
-        or fingerprint_file.read_text().strip() != fingerprint
-    ):
+    cache_file = build / "cache-fingerprint.txt"
+    if not cache_file.exists() or cache_file.read_text().strip() != cache_fingerprint:
         for kind in ("raw", "ir", "obj"):
             shutil.rmtree(build / kind, ignore_errors=True)
             (build / kind).mkdir(parents=True, exist_ok=True)
+        cache_file.write_text(cache_fingerprint + "\n")
     fingerprint_file.write_text(fingerprint + "\n")
     jobs = [(source, group) for group, sources in groups.items() for source in sources]
     jobs += [(source, "native") for source in natives]
