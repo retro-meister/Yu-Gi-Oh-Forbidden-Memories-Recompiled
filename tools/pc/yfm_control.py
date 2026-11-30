@@ -717,14 +717,16 @@ class Game:
         self.press("cross", hold=4, after=0)
         self._field_action_done(star)
 
-    def equip(self, column: int, monster: int) -> None:
-        """Move the equip card set in spell `column` onto the player's monster in `monster`."""
+    def equip(self, column: int, monster: int, star: int = 0) -> None:
+        """Move the equip card set in spell `column` onto the player's monster in `monster`.
+        When it fuses or does not fit, the guardian star question gets the
+        first star (or the `star`th after it)."""
         self._field_to(3, column)
         self.press("cross", hold=4, after=0)
         self.wait_until(lambda g: g._step_is(TARGET_CHOICE) or g.duel_over(), 600, what="the equip's targets")
         self._cursor_to(TARGET_CURSOR, monster, "target")
         self.press("cross", hold=4, after=0)
-        self._field_action_done()
+        self._field_action_done(star)
 
     def end_turn(self, timeout: int = 30000) -> None:
         """Start ends the player's turn; back when it is theirs again (the
