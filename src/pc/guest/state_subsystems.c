@@ -2,6 +2,7 @@
 #define _GNU_SOURCE
 #include "pc/tower/tower.h"
 #include "state.h"
+#include "low_memory.h"
 #include "state_io.h"
 #include "state_subsystems.h"
 #include "state_remap.h"
@@ -200,6 +201,9 @@ void Memories_StateSubsystems(MemoriesState *state)
     extern void Memories_MipsState(MemoriesState *);
     GuestRuntime_JumpState(state);
     Memories_MipsState(state);
+#ifdef MEMORIES_LOW_MEMORY
+    Memories_LowMemoryState(state);
+#endif
 #endif
     unsigned signature = Mods_Signature();
     MemoriesStateField mod_set = {&signature, sizeof(signature)};

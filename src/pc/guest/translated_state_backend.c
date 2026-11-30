@@ -9,6 +9,8 @@
 #include "state_subsystems.h"
 #include "translated_state_memory.h"
 #include "translated_runtime.h"
+#include "low_memory.h"
+#include "pc/text/text.h"
 #include "pc/audio/spu.h"
 #include "pc/cards/pack_shop.h"
 #include "pc/saves/deck_menu.h"
@@ -412,6 +414,13 @@ int Memories_NativeStateLoad(const char *path, char *why, size_t size)
     if (!chunk || have != sizeof(MemoriesMemory)) goto refused;
     if (!Memories_StateCompatibleMods(&state)) { reason = "this state has different mods"; goto refused; }
     if (!Memories_StateCompatibleLanguage(&state, path, why, size)) { free(image); return -1; }
+    /* The state holds the regions the text and low memory are mapped at
+     * when first wanted; a process that has not mapped them yet does now,
+     * so that the load fills them rather than taking their addresses. */
+    Text_HoldArena();
+#ifdef MEMORIES_LOW_MEMORY
+    Memories_LowMemoryHold();
+#endif
     pending_memory = Memories_NativeMemoryPrepare(&state, why, size);
     if (!pending_memory) {
         if (other_build && why && size) {

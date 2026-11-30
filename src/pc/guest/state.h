@@ -141,6 +141,11 @@ void LibPress_State(MemoriesState *state);
 void LibMcrd_State(MemoriesState *state);
 void SaveMenu_State(MemoriesState *state);
 void DeckMenu_ShopState(MemoriesState *state);
+/* The low memory region (low_memory.h): Hold maps it now, as a translated
+ * build's state load must before the state takes its address; State keeps
+ * the translated build's free list with the region's saved bytes. */
+void Memories_LowMemoryHold(void);
+void Memories_LowMemoryState(MemoriesState *state);
 void TitleJump_State(MemoriesState *state);
 void Platform_State(MemoriesState *state);
 #endif

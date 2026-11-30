@@ -114,6 +114,12 @@ const char *Text_OpponentName(int duelist);
  * it stands in for nothing by itself. NULL if it does not compile. */
 const unsigned char *Text_CompileOwn(const char *listing, int id, size_t *size);
 
+/* Maps the region the compiled text goes in (0x9C000000), which is
+ * otherwise mapped when the first unit is compiled. A translated build's
+ * state load calls it first: the state holds the region, and a load into a
+ * process that has none yet would take its address before the text could. */
+void Text_HoldArena(void);
+
 /* Where a jump from the stream at `cursor` to `target` lands: into the
  * translation `cursor` is in, by the translation's own targets, or, for the
  * game's own text, `target` in the cursor's 64 KB bank. */

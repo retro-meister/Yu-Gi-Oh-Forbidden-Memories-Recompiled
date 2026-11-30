@@ -75,22 +75,31 @@ static int low_fallback; /* in low memory (low_memory.h), the region being full 
 #define OFF_REGION "on the heap"
 #endif
 
-static unsigned char *arena_take(size_t size)
+static void arena_map(void)
 {
     static int tried;
-    unsigned char *at;
-    if (!tried) {
-        void *wanted = (void *)(uintptr_t)ARENA_BASE, *got;
-        tried = 1;
-        got = Memories_MapFixed(wanted, ARENA_SIZE, PROT_READ | PROT_WRITE,
-                                MAP_FIXED_NOREPLACE | MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-        if (got == wanted) {
-            arena = got;
-        } else {
-            fprintf(stderr, "memories-pc: no room for the text at 0x%08x; save states made in a dialogue with a "
-                            "translation may not load\n", ARENA_BASE);
-        }
+    void *wanted = (void *)(uintptr_t)ARENA_BASE, *got;
+    if (tried) return;
+    tried = 1;
+    got = Memories_MapFixed(wanted, ARENA_SIZE, PROT_READ | PROT_WRITE,
+                            MAP_FIXED_NOREPLACE | MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (got == wanted) {
+        arena = got;
+    } else {
+        fprintf(stderr, "memories-pc: no room for the text at 0x%08x; save states made in a dialogue with a "
+                        "translation may not load\n", ARENA_BASE);
     }
+}
+
+void Text_HoldArena(void)
+{
+    arena_map();
+}
+
+static unsigned char *arena_take(size_t size)
+{
+    unsigned char *at;
+    arena_map();
     /* One byte more than asked: Text_Retarget takes a unit's end as its
      * own, so the next unit must not start there. */
     if (!arena || size >= ARENA_SIZE - arena_used) return NULL;

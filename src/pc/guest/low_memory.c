@@ -5,6 +5,7 @@
 #include "low_memory.h"
 #ifdef MEMORIES_LOW_MEMORY
 #include "pc/compat/mman.h"
+#include "state.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -151,6 +152,29 @@ void Memories_LowFree(void *pointer)
         }
     }
 }
+
+void Memories_LowMemoryHold(void)
+{
+    if (!state) state = map();
+}
+
+#ifdef MEMORIES_TRANSLATED
+/* The translated state keeps the region's bytes with the other mappings
+ * (translated_state_memory.c), the blocks' headers among them; the first
+ * free block is kept here, as an offset into the region (NO_FREE_BLOCK for
+ * none), so that the free list read after a load is the one those headers
+ * belong to. A state from a game that never mapped the region leaves it. */
+#define NO_FREE_BLOCK 0xFFFFFFFFu
+void Memories_LowMemoryState(MemoriesState *saved)
+{
+    uint32_t mapped = state > 0, first = NO_FREE_BLOCK;
+    MemoriesStateField fields[] = {{&mapped, sizeof(mapped)}, {&first, sizeof(first)}};
+    if (mapped && free_list) first = (uint32_t)((unsigned char *)free_list - region);
+    if (!Memories_StateChunk(saved, "low-memory", fields, 2) || !mapped || state <= 0) return;
+    if (first == NO_FREE_BLOCK) free_list = NULL;
+    else if (first < MEMORIES_LOW_MEMORY_SIZE && !(first % ALIGN)) free_list = (Block *)(region + first);
+}
+#endif
 #else
 /* Nothing here: an empty file is not ISO C (-Wpedantic). */
 typedef int memories_low_memory_unused;
