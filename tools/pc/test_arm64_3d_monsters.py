@@ -76,7 +76,7 @@ def main():
             game.wait_until(lambda g: g.resident('main_menu'), 3000)
             game.goto('duel', opponent=1, deck='425,425,337,330,339,1,1,1')
             game.duel_ready(before_deal=lambda g: g.arrange_deck(0, [425,425,337,330,339]))
-            game.fuse([0, 1], face_up=True)
+            game.fuse([0, 1], column=1)
             game.end_turn()
             game.wait_turn()
             game.press('circle', after=90)

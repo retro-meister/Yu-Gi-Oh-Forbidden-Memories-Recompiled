@@ -80,7 +80,18 @@ DUEL_PHASES = {"effect_preview": 0, "startup": 1, "draw": 2, "draw_resolution": 
 # and the column bytes of the field's and the attack target's grid cursors
 # (duel_grid.h's DuelFieldCursor.col; .row follows).
 HAND_CURSOR, FIELD_CURSOR, TARGET_CURSOR = 0x800E9F1E, 0x800E9F57, 0x800E9F73
-CARD_OCCUPIED = 0x8000   # duel_card_layout.h, DUEL_CARD_FLAG_OCCUPIED
+CARD_OCCUPIED, CARD_USED = 0x8000, 0x4000   # duel_card_layout.h, DUEL_CARD_FLAG_OCCUPIED and used this turn
+CARD_DEFENSE = 0x0800
+# The hand and field phases' own state (D_8009B174): the low nibble is the
+# step, 0x80 set once the step has started and 0x40 while it animates. Hand
+# step 4 offers the zones; field step 3 takes the field's input (after step
+# 1's countdown); field step 6 offers the targets, once a 0x52-VBlank
+# countdown from step 4 is over (it never sets 0x80).
+SCENE_STATE = "D_8009B174"
+ZONE_CHOICE, FIELD_INPUT, TARGET_CHOICE = 0x84, 0x83, 0x06
+# duel_hand.h: the hand's slots (D_800EA030), each with its card's display
+# object first; the object's face byte, 0 while it shows the card's face.
+HAND_SLOTS, HAND_SLOT_SIZE, HAND_FACE = 0x800EA030, 0xC, 0x21
 # Where each `jump` target lands (title_jump.h): the mode it runs.
 JUMP_MODES = {"title": MODE["menu"], "debug": MODE["debug"], "duel": MODE["duel"], "free_duel": MODE["free_duel"],
               "build_deck": MODE["build_deck"], "library": MODE["library"], "password": MODE["password"],
@@ -424,15 +435,33 @@ class Game:
             self.wait_until(lambda g: g.u8("D_8009B26C") & 0x9F == 0x80 | wanted, timeout, what=target)
         return {"vblanks": self.vblank - start}   # all the jump took
 
-    def duel_ready(self, timeout: int = 6000, before_deal: Callable[["Game"], object] | None = None) -> int:
+    def duel_ready(self, timeout: int = 6000, before_deal: Callable[["Game"], object] | None = None,
+                   seed: int | None = None) -> int:
         """In a duel: past the deck screen before it (circle), until the
         player's five cards are dealt and the hand takes input. `before_deal`
         runs once both decks are shuffled and before a card is dealt (the
-        one frame for arrange_deck and the like)."""
+        one frame for arrange_deck and the like). `seed`, when given, is the
+        rand() state the shuffles start from (the opponent's deck too)."""
         start = self.vblank
         self.wait_until(lambda g: g.u8("D_8009B26E") == 0x80, timeout, what="the deck screen")
-        self.press_until(lambda g: g.u8("D_8009B26E") != 0x80, "circle", every=60, timeout=timeout,
-                         what="the duel field")
+        if seed is None:
+            self.press_until(lambda g: g.u8("D_8009B26E") != 0x80, "circle", every=60, timeout=timeout,
+                             what="the duel field")
+        else:
+            # The deck screen draws one number a frame, and nothing else
+            # draws until the frame that shuffles: each frame starts from
+            # `seed` until one draws more.
+            once = (seed * 1103515245 + 12345) & 0xFFFFFFFF
+            while True:
+                if self.vblank - start >= timeout:
+                    raise TimeoutError(f"the shuffles not reached in {timeout} VBlanks (frame {self.frame})")
+                held = (self.vblank - start) % 60 < 6 and self.u8("D_8009B26E") == 0x80
+                self.pad("circle" if held else 0)
+                self.poke("gRand_dwSeed", struct.pack("<I", seed))
+                self.step(1)
+                if self.u32("gRand_dwSeed") not in (seed, once):
+                    break
+            self.pad(0)
         # The duel's start (phase 1, no card dealt): the last duel's hand and
         # decks stay in memory until then, and its decks until the new ones
         # are written, on the last frame before the deal.
@@ -526,41 +555,78 @@ class Game:
             self.press("right" if at < slot else "left", hold=4, after=8)
         raise ControlError(f"the hand's cursor did not reach slot {slot}")
 
-    def _place(self, face_up: bool, star: int) -> None:
-        """Past the raised card: the side it is put down on (the card shows
-        its back; Left or Right turns it), the zone (the game's first free
-        one), then for a monster its guardian star."""
-        if face_up:
-            self.press("right", hold=4, after=12)
+    def _turn(self, slot: int, face_up: bool) -> None:
+        """The raised card in hand slot `slot` to the side it is put down on.
+        It starts on the side its hand object last showed (a monster or trap
+        showing its face turns down as it rises), and each Left or Right
+        turns it over: the object's face byte (HAND_FACE) is 0 face up
+        (duel_scene_hand_actions.c)."""
+        face = self.u32(HAND_SLOTS + slot * HAND_SLOT_SIZE) + HAND_FACE
+        for _ in range(4):
+            if (self.u8(face) == 0) == face_up:
+                return
+            self.press("right", hold=4, after=24)
+        raise ControlError(f"the card in hand slot {slot} did not turn {'up' if face_up else 'down'}")
+
+    def _step_is(self, step: int) -> bool:
+        return self.u8(SCENE_STATE) & 0xCF == step
+
+    def _place(self, star: int, column: int | None = None) -> None:
+        """Past the raised card: the zone (`column` of its row, else the
+        game's first free one), then for a monster its guardian star. A
+        magic card played face up is cast instead and takes no zone."""
+        self.press("cross", hold=4, after=0)
+        self.wait_until(lambda g: g.phase() != DUEL_PHASES["hand"] or g.duel_over() or g._step_is(ZONE_CHOICE),
+                        600, what="the zone choice")
+        if self.phase() == DUEL_PHASES["hand"] and column is not None:
+            self._cursor_to(FIELD_CURSOR, column, "zone")
         self.press_until(lambda g: g.phase() != DUEL_PHASES["hand"] or g.duel_over(), "cross", every=40,
-                         timeout=1200, what="the zone choice")
+                         timeout=1200, what="the zone")
         self.press_until(lambda g: g.phase() != DUEL_PHASES["placement"] or g.duel_over(), "cross", every=40,
                          timeout=1200, what="the zone")
-        if self.phase() == DUEL_PHASES["position"] and star:
-            for _ in range(star):
-                self.press("down", hold=4, after=12)
         if self.phase() == DUEL_PHASES["position"]:
-            self.press_until(lambda g: g.phase() != DUEL_PHASES["position"] or g.duel_over(), "cross", every=40,
-                             timeout=1200, what="the guardian star")
+            self._choose_star(star)
         self._settle()
 
-    def play_card(self, slot: int, face_up: bool = False, star: int = 0) -> None:
+    def _choose_star(self, star: int) -> None:
+        """The guardian star question (func_8001B170): the first star, or the
+        `star`th after it. Its box takes input at its step 3 (0x83, 0x10
+        clear) and keeps the choice in gDialog_bChoice; a card with one star
+        asks nothing."""
+        position = DUEL_PHASES["position"]
+        self.wait_until(lambda g: g.phase() != position or g.duel_over() or g.u8(SCENE_STATE) & 0x9F == 0x83,
+                        600, what="the guardian star box")
+        if self.phase() != position or self.duel_over():
+            return
+        for _ in range(8):
+            choice = self.u8("gDialog_bChoice")
+            if choice == star:
+                break
+            self.press("down" if choice < star else "up", hold=4, after=12)
+        else:
+            raise ControlError(f"the guardian star choice did not reach {star}")
+        self.press_until(lambda g: g.phase() != position or g.duel_over(), "cross", every=40, timeout=1200,
+                         what="the guardian star")
+
+    def play_card(self, slot: int, face_up: bool = False, star: int = 0, column: int | None = None) -> None:
         """Play the card in hand slot `slot` (0-4): face down unless asked,
-        to the first free zone, with its first guardian star (or the
-        `star`th after it). A magic card played face up is activated."""
+        to `column` of its row (else the first free zone; a card there is
+        the first material), with its first guardian star (or the `star`th
+        after it). A magic card played face up is activated."""
         self.wait_turn(("hand",))
         self._hand_to(slot)
         self.press("cross", hold=4, after=30)
-        self._place(face_up, star)
+        self._turn(slot, face_up)
+        self._place(star, column)
 
-    def fuse(self, slots: Iterable[int], face_up: bool = False, star: int = 0) -> None:
-        """Fuse hand cards in this order: each marked with Up, then Cross."""
+    def fuse(self, slots: Iterable[int], star: int = 0, column: int | None = None) -> None:
+        """Fuse hand cards in this order: each marked with Up, then Cross goes
+        straight to the zones (a play of several cards has no face to choose)."""
         self.wait_turn(("hand",))
         for slot in slots:
             self._hand_to(slot)
             self.press("up", hold=4, after=16)
-        self.press("cross", hold=4, after=30)
-        self._place(face_up, star)
+        self._place(star, column)
 
     def _cursor_to(self, column_address: int, column: int, what: str) -> None:
         for _ in range(12):
@@ -579,23 +645,86 @@ class Game:
         (its row at 0x800E9F58), the target's at 0x800E9F73; their
         records' col and row bytes are duel_grid.h's DuelFieldCursor."""
         self.wait_turn()
-        if self.phase() != DUEL_PHASES["field"]:
-            raise ControlError("attack from the field: play a card first (the game asks for one every turn)")
         if not self.field()[2][column]:
             raise ControlError(f"no monster of the player's in column {column}")
-        for _ in range(4):   # to the monsters' row
-            row = self.u8(FIELD_CURSOR + 1)
-            if row == 2:
-                break
-            self.press("down" if row < 2 else "up", hold=4, after=16)
-        self._cursor_to(FIELD_CURSOR, column, "field")
-        self.press("cross", hold=4, after=40)   # the monster: its targets are offered
+        self._field_to(2, column)
+        self.press("cross", hold=4, after=0)   # the monster: its targets are offered
+        self.wait_until(lambda g: g._step_is(TARGET_CHOICE) or g.duel_over(), 600, what="the targets")
         if target is not None:
             if not self.field()[1][target]:
                 raise ControlError(f"no monster of the opponent's in column {target}")
             self._cursor_to(TARGET_CURSOR, target, "target")
         self.press("cross", hold=4, after=30)
+        # The confirming Cross is sometimes lost while the target cursor
+        # settles, and the field phase it leaves looks like the one after the
+        # battle: until the attacker is used or gone.
+        record = self.peek("D_800907D8", 20)[10 + column]
+        for _ in range(3):
+            self.step(30)
+            flags = self.u16("D_801A7AD8", record * RECORD_SIZE + 0x16)
+            if self.duel_over() or flags & (CARD_OCCUPIED | CARD_USED) != CARD_OCCUPIED:
+                break
+            self.press("cross", hold=4, after=30)
         self._settle()
+
+    def _field_to(self, row: int, column: int) -> None:
+        """The field cursor to the player's `row` (2 monsters, 3 spells), `column`."""
+        self.wait_turn()
+        if self.phase() != DUEL_PHASES["field"]:
+            raise ControlError("a field action: play a card first (the game asks for one every turn)")
+        self.wait_until(lambda g: g._step_is(FIELD_INPUT) or g.duel_over(), 600, what="the field's input")
+        for _ in range(4):
+            at = self.u8(FIELD_CURSOR + 1)
+            if at == row:
+                break
+            self.press("down" if at < row else "up", hold=4, after=16)
+        self._cursor_to(FIELD_CURSOR, column, "field")
+
+    def _record(self, row: int, column: int) -> int:
+        return self.peek("D_800907D8", 20)[5 * row + column]
+
+    def change_position(self, column: int) -> None:
+        """Turn the player's monster in `column` between attack and defense (L1)."""
+        self._field_to(2, column)
+        at = self._record(2, column) * RECORD_SIZE + 0x16
+        before = self.u16("D_801A7AD8", at)
+        self.press("l1", hold=4, after=0)
+        self.wait_until(lambda g: (g.u16("D_801A7AD8", at) ^ before) & CARD_DEFENSE, 600, what="the turn")
+        self._settle()
+
+    def _field_action_done(self, star: int = 0, timeout: int = 6000) -> None:
+        """After a field action that runs inside the field phase: until the
+        field takes input again, the turn changes or the duel ends. A ritual's
+        guardian star question gets its first star (or the `star`th after it)."""
+        self.wait_until(lambda g: not g._step_is(FIELD_INPUT) or g.phase() != DUEL_PHASES["field"], 120,
+                        what="the action's start")
+        start = self.vblank
+        while not (self.duel_over() or self.turn() != 0 or
+                   (self.phase() == DUEL_PHASES["field"] and self._step_is(FIELD_INPUT))):
+            if self.vblank - start >= timeout:
+                raise TimeoutError(f"the field action not over in {timeout} VBlanks (frame {self.frame})")
+            if self.phase() == DUEL_PHASES["position"]:
+                self._choose_star(star)
+            else:
+                self.step(2)
+
+    def activate(self, column: int, star: int = 0) -> None:
+        """Cast the magic or ritual card set in the player's spell `column`:
+        Cross lifts it (field step 7) and Cross again casts it."""
+        self._field_to(3, column)
+        self.press("cross", hold=4, after=0)
+        self.wait_until(lambda g: g.u8(SCENE_STATE) & 0x7F == 7 or g.duel_over(), 600, what="the card lifted")
+        self.press("cross", hold=4, after=0)
+        self._field_action_done(star)
+
+    def equip(self, column: int, monster: int) -> None:
+        """Move the equip card set in spell `column` onto the player's monster in `monster`."""
+        self._field_to(3, column)
+        self.press("cross", hold=4, after=0)
+        self.wait_until(lambda g: g._step_is(TARGET_CHOICE) or g.duel_over(), 600, what="the equip's targets")
+        self._cursor_to(TARGET_CURSOR, monster, "target")
+        self.press("cross", hold=4, after=0)
+        self._field_action_done()
 
     def end_turn(self, timeout: int = 30000) -> None:
         """Start ends the player's turn; back when it is theirs again (the
